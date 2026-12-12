@@ -10,6 +10,7 @@
   FORKID {97D024CD-3FC3-4161-8BA2-06EA3E072945}
 
   CHANGELOG:
+  V1.6.7 - 2026-12-12 - IAL: writeInspectionPlusSurfaceProbe() now uses Q4 for Z probes instead of the flat Q10 used for every axis - confirmed via external research against Renishaw's documented Inspection Plus defaults (10mm/0.394" XY, 4mm/0.157" Z) that O9012's own Z-specific Q branch ("#17=4*#129", gated on an A-word this post never sends and so never actually triggers through G170) reflects the intended design, not a dead/irrelevant branch - match it directly now that we call O9511 ourselves instead of relying on O9012's dispatch. Also confirmed via the same research: H/M letter semantics (size/position tolerance, matching this post's own O9401 reading) and that S0 maps to the EXT/common offset (matching the real-machine incident/MDI test, not "skip write") - no code changes from those, just independent confirmation of what was already implemented.
   V1.6.6 - 2026-08-23 - IAL: V1.6.5's per-operation machining mode override used a custom post parameter ("machiningMode") that turned out not to correspond to anything visible in Fusion's UI (checked against the NC Program post-properties dialog, which only ever shows the post-wide property, as expected - custom per-operation post parameters are not exposed there and were never actually confirmed to exist as a UI affordance). Replaced with the standard Autodesk mechanism for this: a new machiningModeOverride property with scope:"operation" (previously every property in this post was scope:"post") instead of a guessed parameter name. This is NOT yet confirmed to render anywhere usable either - check the operation's own dialog after re-posting. If it doesn't show up anywhere usable, per-operation control needs a different mechanism entirely and this should not be relied on yet.
   V1.6.5 - 2026-08-23 - IAL: Added per-operation override for machining mode (M250/M251/M252), see V1.6.6 - the parameter-based mechanism here did not work as described.
   V1.6.4 - 2026-08-23 - IAL: Confirmed via the V1.6.3 cycle property dump on a real Probe Geometry (Z surface) operation: cycle.hasSizeTolerance, cycle.toleranceSize (0.04, matching the operation's "Size upper/lower" = +/-0.04 in), and cycle.wrongSizeAction ("STOP-MESSAGE"). Wired up real size-tolerance checking: writeInspectionPlusSurfaceProbe() now sends H<toleranceSize> to G65 P9511 when cycle.hasSizeTolerance is set, so O9401's real check runs (alarms "500 OUT OF TOL" if exceeded) instead of being silently skipped - closes the "just setting an offset, not comparing anything" gap for probing-x/-y/-z. cycle.hasPositionalTolerance was 0 in the same test, so the field name for an actual positional-tolerance value (O9401's M word) is still unconfirmed - not guessed, left for a future dump when a probe op with positional tolerance enabled needs it. Removed the V1.6.3 diagnostic dump now that the needed field names are confirmed.
@@ -37,7 +38,7 @@
   V1.3.1 - 2026-03-09 - IAL: Added M77 air-through-tool coolant support
 */
 
-description = "Makino V33 3-axis V1.6.6";
+description = "Makino V33 3-axis V1.6.7";
 vendor = "Makino";
 vendorUrl = "https://www.makino.com/";
 legal = "Copyright (C) 2012-2026 by Autodesk, Inc.";
@@ -3550,10 +3551,12 @@ function writeEasysetProbeBlock(nWord) {
       error O9511 left in the shared common variables (#140/#141/#142
       for X/Y/Z). This function does the same follow-up call.
     - O9012 does not pass Q; it defaults #17 to #27*#129 (10 in inch
-      mode - confirmed this machine runs in inch/G20). We pass that same
-      default explicitly rather than relying on O9511 defaulting it
-      (which it does not do - Q would reach the touch sub-macro as 0/
-      undefined if omitted).
+      mode - confirmed this machine runs in inch/G20) for X/Y, or 4*#129
+      (4 in inch mode) for Z - confirmed against Renishaw's documented
+      Inspection Plus defaults (10mm/0.394" XY, 4mm/0.157" Z). We pass
+      that same axis-specific default explicitly rather than relying on
+      O9511 defaulting it (which it does not do - Q would reach the
+      touch sub-macro as 0/undefined if omitted).
     - O9511 determines search direction itself, from the sign of
       (target - current position) at call time - not from a separate
       N50-vs-N60-style selector. As long as the protected approach put
@@ -3586,7 +3589,15 @@ function writeInspectionPlusSurfaceProbe(axisLetter, target, cycle) {
   // not yet confirmed - do not guess it; get another cycle dump when a probe
   // operation with positional tolerance enabled needs to be wired up.
   var hWord = cycle && cycle.hasSizeTolerance ? "H" + xyzFormat.format(cycle.toleranceSize) : "";
-  writeBlock(macroCall, "P9511", axisLetter + xyzFormat.format(target), "Q" + xyzFormat.format(10), hWord);
+  // O9012 itself uses a SMALLER Q default for Z than X/Y: "#17=#27*#129(XY Q VAL)"
+  // vs "#17=4*#129(Z Q VAL)" - in this machine's inch mode that's a raw 10 (XY) vs
+  // 4 (Z), confirmed independently against Renishaw's documented Inspection Plus
+  // defaults (10mm/0.394" XY, 4mm/0.157" Z) - the Z branch in O9012 never actually
+  // triggers for G170 calls (it's gated on an A-word we never send), but the
+  // asymmetry itself is the documented, intended design, not a dead/irrelevant
+  // branch - match it here rather than using the XY default for every axis.
+  var qDefault = (axisLetter == "Z") ? 4 : 10;
+  writeBlock(macroCall, "P9511", axisLetter + xyzFormat.format(target), "Q" + xyzFormat.format(qDefault), hWord);
   writeBlock(macroCall, "P9432", getMakinoWCS(), "W1.", axisLetter + "1.");
 }
 

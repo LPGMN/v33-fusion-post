@@ -10,6 +10,7 @@
   FORKID {97D024CD-3FC3-4161-8BA2-06EA3E072945}
 
   CHANGELOG:
+  V1.6.9 - 2026-12-29 - Claude (asked by IAL): Added on/off switch for the tool length check: new Yes/No property useToolLengthCheck ("Check tool lengths", default Yes). Off = no G53 / IF check line is written, and each tool change gets the comment (Tnn LENGTH CHECK OFF) so it shows at the machine. On = same output as V1.6.8. Break control (G65 P9863 T1) is separate and unchanged.
   V1.6.8 - 2026-12-22 - Claude (asked by IAL): Tool length check against Fusion, no measuring. At every tool change (after T.. M06 and the preload T word, before G43 H01) the post writes a bare G53 (stops look-ahead so the offset is read after M06 finishes), then IF[ABS[#2001-<Fusion gauge length>]GT<tol>]THEN#3000=140(Tnn LENGTH MISMATCH). #2001 = tool length offset H1 (O9760 sets #108=1, A-type offsets, base 2000). Gauge length = getBodyLength() = operation:tool_assemblyGaugeLength. Tolerance = new property toolLengthCheckTolerance (program units, 0 = off). Alarm 140 is not used by any resident Renishaw macro (they use 72-101). The optional P9862 measurement block is unchanged. Not yet run on the machine: assumes H1 holds the spindle tool's length once M06 finishes.
   V1.6.7 - 2026-12-22 - Claude (asked by IAL): Break control wrote a bare M20, which FLAGS the tool as broken (always alarms) instead of checking it. It now calls the resident Renishaw NC4 macro G65 P9863 T1 (O9863, REN BRKN TOOL PLUNGE), which calls O9769 / M20 only when the check fails. Written after the Z retract, G49 and G05.1 Q0, before the next tool change; also for the last tool. No H: O9863 defaults to 0.5 mm / 0.0197 in, unit-safe. T1 = length offset 1, as in G65 P9862 T1 D2 and G43 H01.
   V1.6.6 - 2026-12-19 - Claude (asked by IAL): probing-x / probing-y sent the cycle start (clearance) point as the O9511 target, so P9511 X/Y equalled the current position (no search distance; O9511 takes its direction from target - current). Target is now the nominal surface, x/y + approach(cycle.approach1) * (cycle.probeClearance + tool.diameter / 2), the same formula as Autodesk's generic Renishaw post. probing-z unchanged (z - cycle.depth was already the surface). Found by posting Probe Geometry single-surface ops; not yet run on the machine: prove out the first X/Y probe in single block.
@@ -39,7 +40,7 @@
   V1.3.1 - 2026-03-09 - IAL: Added M77 air-through-tool coolant support
 */
 
-description = "Makino V33 3-axis V1.6.8";
+description = "Makino V33 3-axis V1.6.9";
 vendor = "Makino";
 vendorUrl = "https://www.makino.com/";
 legal = "Copyright (C) 2012-2026 by Autodesk, Inc.";
@@ -262,6 +263,14 @@ properties = {
     group      : "probing",
     type       : "boolean",
     value      : false,
+    scope      : "post"
+  },
+  useToolLengthCheck: {
+    title      : "Check tool lengths",
+    description: "Yes: at every tool change, alarm if tool length offset H1 does not match the tool's gauge length in Fusion (see Tool length check tolerance). No: the check is left out of the program. Does not affect broken tool checks (Break control).",
+    group      : "preferences",
+    type       : "boolean",
+    value      : true,
     scope      : "post"
   },
   toolLengthCheckTolerance: {
@@ -567,6 +576,10 @@ function onOpen() {
   (the resident Renishaw macros use bare G53 lines the same way, e.g. O9769, O9863).
 */
 function writeToolLengthCheck(t) {
+  if (!getProperty("useToolLengthCheck")) {
+    writeComment("T" + toolFormat.format(t.number) + " LENGTH CHECK OFF");
+    return;
+  }
   var tol = getProperty("toolLengthCheckTolerance");
   if (!(tol > 0)) {
     return; // check turned off

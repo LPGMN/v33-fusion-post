@@ -10,6 +10,7 @@
   FORKID {97D024CD-3FC3-4161-8BA2-06EA3E072945}
 
   CHANGELOG:
+  V1.7.0 - 2026-12-31 - Claude (asked by IAL): Z+ overtravel at program end after the break check of the last tool. The resident check turns tool length compensation on again (O9761: G43 G31 H1) and returns to Z home without a G49. Mid-program the following M06 cancels it, but at program end G28 G91 X0. Y0. came first, with H1 still active at Z home. Now G49 is written right after every G65 P9863 T1. Output is otherwise the same as V1.6.9. Not yet run on the machine.
   V1.6.9 - 2026-12-29 - Claude (asked by IAL): Added on/off switch for the tool length check: new Yes/No property useToolLengthCheck ("Check tool lengths", default Yes). Off = no G53 / IF check line is written, and each tool change gets the comment (Tnn LENGTH CHECK OFF) so it shows at the machine. On = same output as V1.6.8. Break control (G65 P9863 T1) is separate and unchanged.
   V1.6.8 - 2026-12-22 - Claude (asked by IAL): Tool length check against Fusion, no measuring. At every tool change (after T.. M06 and the preload T word, before G43 H01) the post writes a bare G53 (stops look-ahead so the offset is read after M06 finishes), then IF[ABS[#2001-<Fusion gauge length>]GT<tol>]THEN#3000=140(Tnn LENGTH MISMATCH). #2001 = tool length offset H1 (O9760 sets #108=1, A-type offsets, base 2000). Gauge length = getBodyLength() = operation:tool_assemblyGaugeLength. Tolerance = new property toolLengthCheckTolerance (program units, 0 = off). Alarm 140 is not used by any resident Renishaw macro (they use 72-101). The optional P9862 measurement block is unchanged. Not yet run on the machine: assumes H1 holds the spindle tool's length once M06 finishes.
   V1.6.7 - 2026-12-22 - Claude (asked by IAL): Break control wrote a bare M20, which FLAGS the tool as broken (always alarms) instead of checking it. It now calls the resident Renishaw NC4 macro G65 P9863 T1 (O9863, REN BRKN TOOL PLUNGE), which calls O9769 / M20 only when the check fails. Written after the Z retract, G49 and G05.1 Q0, before the next tool change; also for the last tool. No H: O9863 defaults to 0.5 mm / 0.0197 in, unit-safe. T1 = length offset 1, as in G65 P9862 T1 D2 and G43 H01.
@@ -40,7 +41,7 @@
   V1.3.1 - 2026-03-09 - IAL: Added M77 air-through-tool coolant support
 */
 
-description = "Makino V33 3-axis V1.6.9";
+description = "Makino V33 3-axis V1.7.0";
 vendor = "Makino";
 vendorUrl = "https://www.makino.com/";
 legal = "Copyright (C) 2012-2026 by Autodesk, Inc.";
@@ -834,6 +835,7 @@ function onCommand(command) {
   case COMMAND_BREAK_CONTROL:
     // Never write a bare M20 here: M20 flags the tool as broken, it does not check it.
     writeBlock("G65 P9863 T1"); // T1 = length offset 1 (H01), not the tool number
+    writeBlock(toolLengthCompOutput.format(49)); // O9863 exits with G43 H1 active at Z home: cancel it before any other move
     return;
   case COMMAND_TOOL_MEASURE:
     return;
